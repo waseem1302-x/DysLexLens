@@ -81,6 +81,16 @@ class ClaimEvidenceTests(unittest.TestCase):
         result = self.check("reading tools", "", " \n ")
         self.assertEqual((result.verdict, result.coverage, result.matched_span), ("absent", 0.0, ""))
 
+    def test_exact_span_prefers_the_substring_over_an_earlier_run(self):
+        result = self.check("alpha the beta", "alpha beta alpha the beta")
+        self.assertEqual(result.verdict, "exact")
+        self.assertEqual(result.matched_span, "alpha the beta")
+
+    def test_exact_span_keeps_a_leading_stopword(self):
+        result = self.check("the alpha beta", "xx the alpha beta yy")
+        self.assertEqual(result.verdict, "exact")
+        self.assertEqual(result.matched_span, "the alpha beta")
+
     def test_stopword_only_substring_is_exact_with_zero_coverage(self):
         result = self.check("and the", "Read and the text appears.")
         self.assertEqual((result.verdict, result.coverage, result.matched_span), ("exact", 0.0, "and the"))
@@ -176,6 +186,14 @@ class AuditAgreementTests(unittest.TestCase):
             print(f"{human}: {counts['exact']}, {counts['partial']}, {counts['absent']}")
         print(f"Skipped rows: {skipped}")
 
+        # Pin the full measured table, not just the rates: a changed audit
+        # file must not pass by keeping the same ratios on different counts.
+        self.assertEqual(table, {
+            "Yes": {"exact": 0, "partial": 4, "absent": 33},
+            "Partial": {"exact": 0, "partial": 4, "absent": 45},
+            "No": {"exact": 0, "partial": 0, "absent": 3},
+        })
+        self.assertEqual(skipped, 11)
         # Measured: 4 of 37 human Yes rows returned exact or partial.
         self.assertAlmostEqual(
             (table["Yes"]["exact"] + table["Yes"]["partial"]) / sum(table["Yes"].values()),

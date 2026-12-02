@@ -1,7 +1,10 @@
-"""Deterministic claim-to-source matching for a human-audit pre-screen.
+"""Deterministic claim-to-source matching probe.
 
 Verbatim matching catches absent evidence, not wrong interpretation. This
-checker complements the human audit; it does not replace it. A consecutive
+checker complements the human audit; it does not replace it. Measured
+agreement with the human audit is poor: on the repo's 100-row audit it flags
+33 of 37 human-verified-accurate claims as absent, so it must not be
+presented as a working pre-screen for accurate claims. A consecutive
 content-word run covering 0.9 of a claim is treated as exact, and coverage of
 0.5 is the minimum for partial. Both thresholds are design choices, not paper
 facts. Exact also includes a normalised substring match.
@@ -142,9 +145,11 @@ def _check_chunk(claim, claim_normalised, claim_words, chunk):
     run_length, run_span = _longest_run(claim_words, chunk_words)
     substring_match = claim_normalised in normalise_text(chunk)
 
-    if substring_match or (claim_words and run_length * 10 >= 9 * len(claim_words)):
-        start, end = run_span if run_length else _substring_span(chunk, claim_normalised)
+    if substring_match:
+        start, end = _substring_span(chunk, claim_normalised)
         return ClaimCheck(claim, "exact", chunk[start:end], coverage)
+    if claim_words and run_length * 10 >= 9 * len(claim_words):
+        return ClaimCheck(claim, "exact", chunk[run_span[0]:run_span[1]], coverage)
     if coverage >= 0.5:
         start, end = _matching_window(claim_counts, chunk_words, matching_count)
         return ClaimCheck(claim, "partial", chunk[start:end], coverage)
