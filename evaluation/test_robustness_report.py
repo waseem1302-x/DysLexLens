@@ -119,6 +119,30 @@ class RobustnessReportTests(unittest.TestCase):
              "Keywords?": ("Q1", "keyword-perturbed")},
         )
 
+    def test_load_variant_wordings_rejects_a_duplicate_wording(self):
+        path = self.write_csv(
+            "duplicate_wordings.csv",
+            ["question_base_id", "original_question", "paraphrased_question",
+             "keyword_perturbed_question"],
+            [{"question_base_id": "Q1", "original_question": "Same?",
+              "paraphrased_question": "P1?", "keyword_perturbed_question": "K1?"},
+             {"question_base_id": "Q2", "original_question": "Same?",
+              "paraphrased_question": "P2?", "keyword_perturbed_question": "K2?"}],
+        )
+        with self.assertRaises(ValueError):
+            self.report.load_variant_wordings(path)
+
+    def test_load_variant_wordings_rejects_a_blank_wording(self):
+        path = self.write_csv(
+            "blank_wordings.csv",
+            ["question_base_id", "original_question", "paraphrased_question",
+             "keyword_perturbed_question"],
+            [{"question_base_id": "Q1", "original_question": "",
+              "paraphrased_question": "P1?", "keyword_perturbed_question": "K1?"}],
+        )
+        with self.assertRaises(ValueError):
+            self.report.load_variant_wordings(path)
+
     def test_classifies_each_wording_into_its_question_group(self):
         variants, wordings, _, _ = self.fixture_paths()
         rows = read_csv(variants)
@@ -147,6 +171,26 @@ class RobustnessReportTests(unittest.TestCase):
         self.assertEqual(means["Faithfulness"], (0.6, 1))
         self.assertEqual(means["Context Relevance"], (0.5, 2))
         self.assertEqual(means["Response Groundedness"], (0.5, 2))
+
+    def test_variant_means_rejects_scores_that_differ_within_a_group(self):
+        rows = read_csv(self.write_csv("differing.csv", METRICS, [
+            {"Answer Relevancy": "0.9", "Faithfulness": "0.6", "Context Relevance": "0.7",
+             "Response Groundedness": "0.8"},
+            {"Answer Relevancy": "0.1", "Faithfulness": "0.6", "Context Relevance": "0.7",
+             "Response Groundedness": "0.8"},
+        ]))
+        with self.assertRaises(ValueError):
+            self.report.variant_means({("Q1", "original"): rows})
+
+    def test_variant_means_rejects_a_group_with_mixed_blank_scores(self):
+        rows = read_csv(self.write_csv("mixed_blank.csv", METRICS, [
+            {"Answer Relevancy": "0.9", "Faithfulness": "0.6", "Context Relevance": "0.7",
+             "Response Groundedness": "0.8"},
+            {"Answer Relevancy": "", "Faithfulness": "0.6", "Context Relevance": "0.7",
+             "Response Groundedness": "0.8"},
+        ]))
+        with self.assertRaises(ValueError):
+            self.report.variant_means({("Q1", "original"): rows})
 
     def test_blank_values_are_skipped_in_ragas_means(self):
         path = self.write_csv(
@@ -184,6 +228,23 @@ class RobustnessReportTests(unittest.TestCase):
                          {"main": Counter({"Yes": 1, "Partial": 1}),
                           "followup": Counter({"Yes": 1, "No": 2})})
 
+    def test_accuracy_split_rejects_an_unknown_label(self):
+        path = self.write_csv(
+            "bad_label_audit.csv", ["result_type", "accuracy_present_in_original_source"],
+            [{"result_type": "main", "accuracy_present_in_original_source": "yes"},
+             {"result_type": "main", "accuracy_present_in_original_source": "Yes"}],
+        )
+        with self.assertRaises(ValueError):
+            self.report.accuracy_split(read_csv(path))
+
+    def test_accuracy_split_rejects_a_blank_label(self):
+        path = self.write_csv(
+            "blank_label_audit.csv", ["result_type", "accuracy_present_in_original_source"],
+            [{"result_type": "main", "accuracy_present_in_original_source": " "}],
+        )
+        with self.assertRaises(ValueError):
+            self.report.accuracy_split(read_csv(path))
+
     def test_keyword_threshold_is_strictly_greater_than_point_two(self):
         report = self.report.build_report(*self.fixture_paths())
         at_boundary = replace(report, keyword_relevancy_drop=0.20, followup_yes_rate_gap=0.20)
@@ -219,6 +280,30 @@ class RobustnessReportTests(unittest.TestCase):
         self.assertAlmostEqual(report.keyword_relevancy_drop, 0.20)
         self.assertFalse(any("keyword" in item.lower() for item in report.regressions))
 
+    def test_build_report_raises_when_a_variant_is_missing(self):
+        _, wordings, ragas, audit = self.fixture_paths()
+        variants = self.write_csv("missing_variant.csv", ["query", *METRICS], [
+            {"query": "Original?", "Answer Relevancy": "0.5", "Faithfulness": "0.6",
+             "Context Relevance": "0.7", "Response Groundedness": "0.8"},
+            {"query": "Keywords?", "Answer Relevancy": "0.29", "Faithfulness": "0.4",
+             "Context Relevance": "0.5", "Response Groundedness": "0.6"},
+        ])
+        with self.assertRaises(ValueError):
+            self.report.build_report(variants, wordings, ragas, audit)
+
+    def test_build_report_raises_when_paraphrased_relevancy_is_blank(self):
+        _, wordings, ragas, audit = self.fixture_paths()
+        variants = self.write_csv("blank_paraphrased.csv", ["query", *METRICS], [
+            {"query": "Original?", "Answer Relevancy": "0.5", "Faithfulness": "0.6",
+             "Context Relevance": "0.7", "Response Groundedness": "0.8"},
+            {"query": "Paraphrase?", "Answer Relevancy": "", "Faithfulness": "0.5",
+             "Context Relevance": "0.6", "Response Groundedness": "0.7"},
+            {"query": "Keywords?", "Answer Relevancy": "0.29", "Faithfulness": "0.4",
+             "Context Relevance": "0.5", "Response Groundedness": "0.6"},
+        ])
+        with self.assertRaises(ValueError):
+            self.report.build_report(variants, wordings, ragas, audit)
+
     def test_mean_rounding_does_not_trigger_cross_file_boundary(self):
         paths = self.two_question_paths(["0.0", "0.2"], ["0.0", "0.2"], ["0.1", "0.2"])
         report = self.report.build_report(*paths)
@@ -237,15 +322,16 @@ class RobustnessReportTests(unittest.TestCase):
         self.assertAlmostEqual(report.followup_yes_rate_gap, 0.20)
         self.assertFalse(any("follow" in item.lower() for item in report.regressions))
 
-    def test_cross_file_flag_has_a_strict_positive_boundary(self):
+    def test_cross_file_flag_fires_on_a_gap_in_either_direction(self):
         at_boundary = self.report.build_report(*self.fixture_paths("0.55"))
         self.assertAlmostEqual(at_boundary.cross_file_relevancy_gap, 0.05)
         self.assertFalse(at_boundary.cross_file_flag)
         above = self.report.build_report(*self.fixture_paths("0.56"))
         self.assertAlmostEqual(above.cross_file_relevancy_gap, 0.06)
         self.assertTrue(above.cross_file_flag)
-        negative = self.report.build_report(*self.fixture_paths("0.40"))
-        self.assertFalse(negative.cross_file_flag)
+        below = self.report.build_report(*self.fixture_paths("0.40"))
+        self.assertAlmostEqual(below.cross_file_relevancy_gap, -0.10)
+        self.assertTrue(below.cross_file_flag)
 
     def test_report_is_frozen(self):
         report = self.report.build_report(*self.fixture_paths())

@@ -57,7 +57,13 @@ def load_variant_wordings(path):
     wordings = {}
     for row in _read_csv(path):
         for column, variant in columns:
-            wordings[row[column]] = (row["question_base_id"], variant)
+            wording = row[column] or ""
+            if not wording.strip():
+                raise ValueError(
+                    f"Blank {variant} wording for question {row['question_base_id']!r}")
+            if wording in wordings:
+                raise ValueError(f"Duplicate question wording: {wording!r}")
+            wordings[wording] = (row["question_base_id"], variant)
     return wordings
 
 
@@ -89,8 +95,22 @@ def _float_means(means):
 
 
 def _variant_exact_means(groups):
+    """Take one row per question group, after checking scores agree in it.
+
+    Scores are constant within a question group on this data, so the first
+    row stands for the group; if any metric differs between rows of the same
+    group, or some rows are blank while others are scored, that assumption
+    fails and the report must not silently pick one row.
+    """
     by_variant = defaultdict(list)
-    for (_, variant), rows in groups.items():
+    for (base, variant), rows in groups.items():
+        for metric in METRICS:
+            values = {Fraction(row[metric]) for row in rows if row[metric].strip()}
+            blank = any(not row[metric].strip() for row in rows)
+            if len(values) > 1 or (values and blank):
+                raise ValueError(
+                    f"Scores differ within question group {base!r} ({variant}), "
+                    f"metric {metric!r}")
         by_variant[variant].append(rows[0])
     return {variant: _exact_means(rows) for variant, rows in by_variant.items()}
 
@@ -113,7 +133,10 @@ def accuracy_split(audit_rows):
         result_type = row["result_type"]
         if result_type not in split:
             raise ValueError(f"Unknown result type: {result_type!r}")
-        split[result_type][row["accuracy_present_in_original_source"]] += 1
+        label = row["accuracy_present_in_original_source"].strip()
+        if label not in ("Yes", "Partial", "No"):
+            raise ValueError(f"Unknown accuracy label: {label!r}")
+        split[result_type][label] += 1
     return split
 
 
@@ -144,10 +167,15 @@ def build_report(variants_path, wordings_path, ragas_path, audit_path):
     ragas = _float_means(exact_ragas)
     audit = accuracy_split(_read_csv(audit_path))
 
+    for variant in VARIANTS:
+        if variant not in exact_variants:
+            raise ValueError(f"Missing variant in variants file: {variant!r}")
     original_relevancy = exact_variants["original"]["Answer Relevancy"][0]
+    paraphrased_relevancy = exact_variants["paraphrased"]["Answer Relevancy"][0]
     keyword_relevancy = exact_variants["keyword-perturbed"]["Answer Relevancy"][0]
     ragas_relevancy = exact_ragas["Answer Relevancy"][0]
-    if any(value is None for value in (original_relevancy, keyword_relevancy, ragas_relevancy)):
+    if any(value is None for value in (original_relevancy, paraphrased_relevancy,
+                                       keyword_relevancy, ragas_relevancy)):
         raise ValueError("Answer Relevancy needs at least one score in each compared source")
     main_total = sum(audit["main"].values())
     followup_total = sum(audit["followup"].values())
@@ -167,7 +195,7 @@ def build_report(variants_path, wordings_path, ragas_path, audit_path):
         followup_yes_rate_gap=yes_rate_gap,
         cross_file_relevancy_gap=cross_file_gap,
         regressions=[],
-        cross_file_flag=cross_file_gap > 0.05,
+        cross_file_flag=abs(cross_file_gap) > 0.05,
     )
     return replace(report, regressions=check_thresholds(report))
 
